@@ -1,6 +1,17 @@
 package dockerhost
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/go-logr/logr"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+)
 
 func TestDesiredReplicas(t *testing.T) {
 	max := int64(3)
@@ -63,5 +74,39 @@ func TestDesiredReplicasMaxReductionWhileRunning(t *testing.T) {
 	}
 	if got := desiredReplicas(4, 1, &max, 10, 1, 0, 0); got != 1 {
 		t.Errorf("idle: got %d want 1", got)
+	}
+}
+
+func TestScaleForQueueTransientGetErrorKeepsCapacity(t *testing.T) {
+	cl := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+			return errors.New("boom")
+		},
+	}).Build()
+	d := &DockerHost{Client: cl, Log: logr.Discard(), ScaleName: "dh", DockerHostNamespace: "ns"}
+	d.readyHosts.Store(2)
+	d.minHosts.Store(1)
+	if err := d.ScaleForQueue(context.Background(), 10, 5, 0); err == nil {
+		t.Fatal("expected error")
+	}
+	if got := d.EffectiveQoS(10); got != 20 {
+		t.Errorf("capacity should be kept, got %d", got)
+	}
+}
+
+func TestScaleForQueueNotFoundClearsCapacity(t *testing.T) {
+	cl := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(_ context.Context, _ client.WithWatch, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+			return apierrors.NewNotFound(schema.GroupResource{}, key.Name)
+		},
+	}).Build()
+	d := &DockerHost{Client: cl, Log: logr.Discard(), ScaleName: "dh", DockerHostNamespace: "ns"}
+	d.readyHosts.Store(2)
+	d.minHosts.Store(1)
+	if err := d.ScaleForQueue(context.Background(), 10, 5, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.EffectiveQoS(10); got != 10 {
+		t.Errorf("capacity should be cleared, got %d", got)
 	}
 }

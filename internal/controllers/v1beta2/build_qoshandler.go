@@ -37,7 +37,15 @@ func (r *LagoonBuildReconciler) qosBuildProcessor(ctx context.Context,
 	}
 	// handle the QoS build process here
 	// we only care if a new build can start if one is created, cancelled, failed, or completed
-	return ctrl.Result{}, r.whichBuildNext(ctx, opLog)
+	if err := r.whichBuildNext(ctx, opLog); err != nil {
+		return ctrl.Result{}, err
+	}
+	// docker-host readiness changes are not build events, so poll while builds
+	// remain queued to pick up newly ready capacity
+	if r.DockerHost != nil && r.QueueCache.Len() > 0 {
+		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	}
+	return ctrl.Result{}, nil
 }
 
 // effectiveBuildLimits scales the docker-host pool for the current queue, then returns the container build and

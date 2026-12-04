@@ -18,6 +18,23 @@ var lagoonDockerHostGVK = schema.GroupVersionKind{
 	Kind:    "LagoonDockerHost",
 }
 
+// NewScaleObject returns an empty unstructured LagoonDockerHost for use in watches.
+func NewScaleObject() *unstructured.Unstructured {
+	item := &unstructured.Unstructured{}
+	item.SetGroupVersionKind(lagoonDockerHostGVK)
+	return item
+}
+
+// ReadyReplicas returns status.readyReplicas of a LagoonDockerHost object.
+func ReadyReplicas(obj client.Object) int64 {
+	u, ok := obj.(*unstructured.Unstructured)
+	if !ok {
+		return 0
+	}
+	ready, _, _ := unstructured.NestedInt64(u.Object, "status", "readyReplicas")
+	return ready
+}
+
 // desiredReplicas works out how many docker-hosts should run. Every full multiplier*qosMax of queued builds adds one
 // replica above the minimum. With nothing queued and nothing running the pool returns to the minimum, otherwise
 // the current size is held so that hosts with running builds are not removed.
@@ -34,6 +51,9 @@ func desiredReplicas(current, minReplicas int64, maxReplicas *int64, qosMax, mul
 	}
 	if maxReplicas != nil && desired > *maxReplicas {
 		desired = *maxReplicas
+	}
+	if running > 0 && desired < current {
+		desired = current
 	}
 	if desired < minReplicas {
 		desired = minReplicas

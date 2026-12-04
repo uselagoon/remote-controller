@@ -10,6 +10,8 @@ import (
 	"github.com/uselagoon/remote-controller/internal/metrics"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // BuildQoS is use for the quality of service configuration for lagoon builds.
@@ -37,19 +39,21 @@ func (r *LagoonBuildReconciler) qosBuildProcessor(ctx context.Context,
 	}
 	// handle the QoS build process here
 	// we only care if a new build can start if one is created, cancelled, failed, or completed
-	if err := r.whichBuildNext(ctx, opLog); err != nil {
-		return ctrl.Result{}, err
-	}
-	// docker-host readiness changes are not build events, so poll while builds
-	// remain queued to pick up newly ready capacity
-	if r.DockerHost.ScalingEnabled() && r.QueueCache.Len() > 0 {
-		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
-	}
-	return ctrl.Result{}, nil
+	return ctrl.Result{}, r.whichBuildNext(ctx, opLog)
 }
 
 // effectiveBuildLimits scales the docker-host pool for the current queue, then returns the container build and
 // total build limits scaled by the number of ready docker-hosts.
+// dockerHostRequests maps a LagoonDockerHost event to a reconcile request for the next queued build, so that
+// newly ready docker-host capacity is consumed without waiting for an unrelated build event.
+func (r *LagoonBuildReconciler) dockerHostRequests(_ context.Context, _ client.Object) []reconcile.Request {
+	sorted, err := lagooncrd.SortQueuedBuilds(r.QueueCache.Values())
+	if err != nil || len(sorted) == 0 {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: sorted[0].Namespace, Name: sorted[0].Name}}}
+}
+
 func (r *LagoonBuildReconciler) effectiveBuildLimits(ctx context.Context, queued, running int) (int, int) {
 	if r.DockerHost == nil {
 		return r.BuildQoS.MaxContainerBuilds, r.BuildQoS.TotalBuilds

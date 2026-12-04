@@ -55,3 +55,13 @@ func TestDesiredReplicasMultiplier(t *testing.T) {
 		t.Errorf("got %d want 1", got)
 	}
 }
+
+func TestDesiredReplicasMaxReductionWhileRunning(t *testing.T) {
+	max := int64(2)
+	if got := desiredReplicas(4, 1, &max, 10, 1, 0, 3); got != 4 {
+		t.Errorf("running builds: got %d want 4", got)
+	}
+	if got := desiredReplicas(4, 1, &max, 10, 1, 0, 0); got != 1 {
+		t.Errorf("idle: got %d want 1", got)
+	}
+}

@@ -21,11 +21,13 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -75,10 +77,16 @@ func StartLocalServices() error {
 	if err != nil {
 		return err
 	}
-	time.Sleep(10 * time.Second)
-	cmd = exec.Command("docker", "compose", "exec", "local-broker", "rabbitmqadmin", "declare", "exchange", "--vhost=/", "name=lagoon-logs", "type=direct")
-	_, err = Run(cmd)
-	return err
+	// the broker takes a few seconds to accept commands after the container starts
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		cmd = exec.Command("docker", "compose", "exec", "local-broker", "rabbitmqadmin", "declare", "exchange", "--vhost=/", "name=lagoon-logs", "type=direct")
+		_, err = Run(cmd)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // StopLocalServices stops local services
@@ -91,13 +99,19 @@ func StopLocalServices() {
 
 // SeedDockerHosts seeds the dockerhosts with the main image used during the tests of builds
 func SeedDockerHosts() error {
-	for _, host := range []string{"lagoon-remote-docker-host-0", "lagoon-remote-docker-host-1", "lagoon-remote-docker-host-2"} {
-		cmd := exec.Command("kubectl", "-n", "lagoon", "exec", fmt.Sprintf("deploy/%s", host), "--", "docker", "pull", "uselagoon/nginx:25.5.0")
-		if _, err := Run(cmd); err != nil {
-			return err
-		}
+	hosts := []string{"lagoon-remote-docker-host-0", "lagoon-remote-docker-host-1", "lagoon-remote-docker-host-2"}
+	errs := make([]error, len(hosts))
+	var wg sync.WaitGroup
+	for idx, host := range hosts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cmd := exec.Command("kubectl", "-n", "lagoon", "exec", fmt.Sprintf("deploy/%s", host), "--", "docker", "pull", "uselagoon/nginx:25.5.0")
+			_, errs[idx] = Run(cmd)
+		}()
 	}
-	return nil
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // CleanupNamespace cleans up a namespace and all potentially stuck resources
@@ -201,6 +215,15 @@ func InstallK8upCRD(version string) error {
 		return err
 	}
 	cmd = exec.Command(kubectlPath, "create", "-f", role)
+	_, err = Run(cmd)
+	if err != nil {
+		return err
+	}
+	crdName := "restores.backup.appuio.ch"
+	if version == "k8up-v1" {
+		crdName = "restores.k8up.io"
+	}
+	cmd = exec.Command(kubectlPath, "wait", "--for=condition=Established", fmt.Sprintf("crd/%s", crdName), "--timeout=60s")
 	_, err = Run(cmd)
 	return err
 }

@@ -87,19 +87,20 @@ func scaleLimit(limit int, ready, minReplicas int64) int {
 
 // ScaleForQueue scales the named LagoonDockerHost in the docker-host namespace based on the build queue.
 // qosMax is the unscaled qos limit. It also records the ready capacity used by EffectiveQoS.
-func (d *DockerHost) ScaleForQueue(ctx context.Context, qosMax, queued, running int) {
+func (d *DockerHost) ScaleForQueue(ctx context.Context, qosMax, queued, running int) error {
 	if d.ScaleName == "" {
-		return
+		return nil
 	}
 	item := &unstructured.Unstructured{}
 	item.SetGroupVersionKind(lagoonDockerHostGVK)
 	if err := d.Client.Get(ctx, types.NamespacedName{Namespace: d.DockerHostNamespace, Name: d.ScaleName}, item); err != nil {
 		if !meta.IsNoMatchError(err) && !apierrors.IsNotFound(err) {
 			d.Log.Error(err, "unable to get lagoondockerhost for scaling", "name", d.ScaleName)
+			return fmt.Errorf("unable to get lagoondockerhost %s: %w", d.ScaleName, err)
 		}
 		d.readyHosts.Store(0)
 		d.minHosts.Store(0)
-		return
+		return nil
 	}
 	minReplicas, found, _ := unstructured.NestedInt64(item.Object, "spec", "minReplicas")
 	if !found {
@@ -118,7 +119,7 @@ func (d *DockerHost) ScaleForQueue(ctx context.Context, qosMax, queued, running 
 	d.minHosts.Store(max(minReplicas, 1))
 	desired := desiredReplicas(current, minReplicas, maxReplicas, qosMax, d.ScaleMultiplier, queued, running)
 	if desired == current {
-		return
+		return nil
 	}
 	patch := client.RawPatch(
 		"application/merge-patch+json",
@@ -126,8 +127,9 @@ func (d *DockerHost) ScaleForQueue(ctx context.Context, qosMax, queued, running 
 	)
 	if err := d.Client.Patch(ctx, item, patch); err != nil {
 		d.Log.Error(err, "unable to scale lagoondockerhost", "name", d.ScaleName)
-		return
+		return fmt.Errorf("unable to scale lagoondockerhost %s: %w", d.ScaleName, err)
 	}
 	d.Log.Info(fmt.Sprintf("Scaled lagoondockerhost %s from %d to %d replicas (%d queued, %d running)",
 		d.ScaleName, current, desired, queued, running))
+	return nil
 }

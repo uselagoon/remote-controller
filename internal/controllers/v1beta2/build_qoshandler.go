@@ -54,12 +54,13 @@ func (r *LagoonBuildReconciler) dockerHostRequests(_ context.Context, _ client.O
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: sorted[0].Namespace, Name: sorted[0].Name}}}
 }
 
-func (r *LagoonBuildReconciler) effectiveBuildLimits(ctx context.Context, queued, running int) (int, int) {
+// A scaling failure is returned so the caller can retry, the limits still reflect the last known capacity.
+func (r *LagoonBuildReconciler) effectiveBuildLimits(ctx context.Context, queued, running int) (int, int, error) {
 	if r.DockerHost == nil {
-		return r.BuildQoS.MaxContainerBuilds, r.BuildQoS.TotalBuilds
+		return r.BuildQoS.MaxContainerBuilds, r.BuildQoS.TotalBuilds, nil
 	}
-	r.DockerHost.ScaleForQueue(ctx, r.BuildQoS.MaxContainerBuilds, queued, running)
-	return r.DockerHost.EffectiveQoS(r.BuildQoS.MaxContainerBuilds), r.DockerHost.EffectiveQoS(r.BuildQoS.TotalBuilds)
+	err := r.DockerHost.ScaleForQueue(ctx, r.BuildQoS.MaxContainerBuilds, queued, running)
+	return r.DockerHost.EffectiveQoS(r.BuildQoS.MaxContainerBuilds), r.DockerHost.EffectiveQoS(r.BuildQoS.TotalBuilds), err
 }
 
 func (r *LagoonBuildReconciler) whichBuildNext(ctx context.Context, opLog logr.Logger) error {
@@ -69,7 +70,7 @@ func (r *LagoonBuildReconciler) whichBuildNext(ctx context.Context, opLog logr.L
 	}
 	runningBuilds := len(r.BuildCache.Values())
 	queuedBuilds := len(r.QueueCache.Values())
-	maxContainerBuilds, totalBuilds := r.effectiveBuildLimits(ctx, queuedBuilds, runningBuilds)
+	maxContainerBuilds, totalBuilds, scaleErr := r.effectiveBuildLimits(ctx, queuedBuilds, runningBuilds)
 	buildsToStart := maxContainerBuilds - len(dockerBuilds)
 	metrics.BuildsRunningGauge.Set(float64(r.BuildCache.Len()))
 	metrics.BuildsPendingGauge.Set(float64(r.QueueCache.Len()))
@@ -93,7 +94,7 @@ func (r *LagoonBuildReconciler) whichBuildNext(ctx context.Context, opLog logr.L
 	}
 	// update all the queued items as required
 	go r.updateQueue(ctx, opLog) //nolint:errcheck
-	return nil
+	return scaleErr
 }
 
 // this is a processor for any builds that are currently `queued` status. all normal build activity will still be performed

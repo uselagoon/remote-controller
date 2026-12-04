@@ -222,7 +222,8 @@ func (r *LagoonBuildReconciler) SetupWithManager(mgr ctrl.Manager) error {
 					},
 					UpdateFunc: func(e event.UpdateEvent) bool {
 						return e.ObjectNew.GetName() == name && e.ObjectNew.GetNamespace() == namespace &&
-							dockerhost.ReadyReplicas(e.ObjectOld) != dockerhost.ReadyReplicas(e.ObjectNew)
+							(dockerhost.ReadyReplicas(e.ObjectOld) != dockerhost.ReadyReplicas(e.ObjectNew) ||
+								e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration())
 					},
 					DeleteFunc: func(e event.DeleteEvent) bool {
 						return e.Object.GetName() == name && e.Object.GetNamespace() == namespace

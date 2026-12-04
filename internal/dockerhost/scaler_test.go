@@ -32,7 +32,13 @@ func TestScaleLimit(t *testing.T) {
 	if got := scaleLimit(10, 2, 1); got != 20 {
 		t.Errorf("got %d", got)
 	}
-	if got := scaleLimit(10, 0, 1); got != 10 {
+	if got := scaleLimit(10, 0, 1); got != 0 {
+		t.Errorf("got %d", got)
+	}
+	if got := scaleLimit(10, 1, 2); got != 5 {
+		t.Errorf("got %d", got)
+	}
+	if got := scaleLimit(1, 1, 2); got != 1 {
 		t.Errorf("got %d", got)
 	}
 	if got := scaleLimit(10, 3, 0); got != 30 {

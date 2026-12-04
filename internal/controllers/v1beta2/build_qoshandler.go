@@ -42,7 +42,7 @@ func (r *LagoonBuildReconciler) qosBuildProcessor(ctx context.Context,
 	}
 	// docker-host readiness changes are not build events, so poll while builds
 	// remain queued to pick up newly ready capacity
-	if r.DockerHost != nil && r.QueueCache.Len() > 0 {
+	if r.DockerHost.ScalingEnabled() && r.QueueCache.Len() > 0 {
 		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 	}
 	return ctrl.Result{}, nil

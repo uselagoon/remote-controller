@@ -207,7 +207,7 @@ func (r *LagoonBuildReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&lagooncrd.LagoonBuild{}, builder.WithPredicates(BuildPredicates{
 			ControllerNamespace: r.ControllerNamespace,
 		}))
-	if r.DockerHost.ScalingEnabled() {
+	if r.DockerHost != nil && r.DockerHost.ScalingEnabled() {
 		scaleObj := dockerhost.NewScaleObject()
 		gvk := scaleObj.GroupVersionKind()
 		if _, err := mgr.GetRESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version); err != nil {
@@ -224,7 +224,9 @@ func (r *LagoonBuildReconciler) SetupWithManager(mgr ctrl.Manager) error {
 						return e.ObjectNew.GetName() == name && e.ObjectNew.GetNamespace() == namespace &&
 							dockerhost.ReadyReplicas(e.ObjectOld) != dockerhost.ReadyReplicas(e.ObjectNew)
 					},
-					DeleteFunc:  func(event.DeleteEvent) bool { return false },
+					DeleteFunc: func(e event.DeleteEvent) bool {
+						return e.Object.GetName() == name && e.Object.GetNamespace() == namespace
+					},
 					GenericFunc: func(event.GenericEvent) bool { return false },
 				}))
 		}

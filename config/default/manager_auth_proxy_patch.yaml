@@ -21,6 +21,7 @@ spec:
         - "--enable-debug"
         - "--qos-total-builds=5"
         - "--qos-max-builds=3"
+        - "--docker-host-scale-multiplier=1"
         - "--lagoon-feature-flag-support-k8upv2"
         - "--skip-tls-verify"
         - "--enable-task-qos"

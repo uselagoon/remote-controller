@@ -17,6 +17,7 @@ limitations under the License.
 package utils
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"text/template"
 	"time"
 
 	harborclientv5 "github.com/mittwald/goharbor-client/v5/apiv2"
@@ -92,20 +94,11 @@ func StopLocalServices() {
 
 // SeedDockerHosts seeds the dockerhosts with the main image used during the tests of builds
 func SeedDockerHosts() error {
-	cmd := exec.Command("kubectl", "-n", "lagoon", "exec", "lagoon-lagoon-remote-docker-host-0", "--", "docker", "pull", "uselagoon/nginx:25.5.0")
-	_, err := Run(cmd)
-	if err != nil {
-		return err
-	}
-	cmd = exec.Command("kubectl", "-n", "lagoon", "exec", "lagoon-lagoon-remote-docker-host-1", "--", "docker", "pull", "uselagoon/nginx:25.5.0")
-	_, err = Run(cmd)
-	if err != nil {
-		return err
-	}
-	cmd = exec.Command("kubectl", "-n", "lagoon", "exec", "lagoon-lagoon-remote-docker-host-2", "--", "docker", "pull", "uselagoon/nginx:25.5.0")
-	_, err = Run(cmd)
-	if err != nil {
-		return err
+	for _, host := range []string{"lagoon-remote-docker-host-0", "lagoon-remote-docker-host-1", "lagoon-remote-docker-host-2"} {
+		cmd := exec.Command("kubectl", "-n", "lagoon", "exec", fmt.Sprintf("deploy/%s", host), "--", "docker", "pull", "uselagoon/nginx:25.5.0")
+		if _, err := Run(cmd); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -263,6 +256,40 @@ func PublishMessage(file string) error {
 	)
 	_, err := Run(cmd)
 	return err
+}
+
+// RenderTemplate renders a text template file with the given data.
+func RenderTemplate(templatePath string, data any) ([]byte, error) {
+	tmpl, err := template.ParseFiles(templatePath)
+	if err != nil {
+		return nil, err
+	}
+	var rendered bytes.Buffer
+	if err := tmpl.Execute(&rendered, data); err != nil {
+		return nil, err
+	}
+	return rendered.Bytes(), nil
+}
+
+// PublishTemplate renders a message template and publishes the result.
+func PublishTemplate(templatePath string, data any) error {
+	rendered, err := RenderTemplate(templatePath, data)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp("", "e2e-message-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(rendered); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return PublishMessage(fmt.Sprintf("@%s", file.Name()))
 }
 
 func harborClient(ip string) (*harborclientv5.RESTClient, error) {

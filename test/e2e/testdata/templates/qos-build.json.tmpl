@@ -5,20 +5,20 @@
     "routing_key":"ci-local-controller-kubernetes:builddeploy",
     "payload":"{
         \"metadata\": {
-            \"name\": \"lagoon-build-xpyz5m3\"
+            \"name\": \"lagoon-build-{{.Name}}\"
         },
         \"spec\": {
             \"build\": {
                 \"ci\": \"true\",
                 \"type\": \"branch\"
             },
-            \"gitReference\": \"origin\/test\",
+            \"gitReference\": \"origin\/{{.GitReference}}\",
             \"project\": {
                 \"name\": \"nginx-example\",
-                \"environment\": \"dev2\",
-                \"uiLink\": \"https:\/\/dashboard.amazeeio.cloud\/projects\/project\/project-environment\/deployments\/lagoon-build-xpyz5m3\",
-                \"routerPattern\": \"dev2-nginx-example\",
-                \"environmentType\": \"development\",
+                \"environment\": \"{{.Environment}}\",
+                \"uiLink\": \"https:\/\/dashboard.amazeeio.cloud\/projects\/project\/project-environment\/deployments\/lagoon-build-{{.Name}}\",
+                \"routerPattern\": \"{{.Environment}}-nginx-example\",
+                \"environmentType\": \"{{.EnvironmentType}}\",
                 \"productionEnvironment\": \"main\",
                 \"standbyEnvironment\": \"\",
                 \"gitUrl\": \"https:\/\/github.com\/shreddedbacon\/lagoon-nginx-example.git\",
@@ -39,7 +39,7 @@
                 }
             },
             \"branch\": {
-                \"name\": \"dev2\"
+                \"name\": \"{{.Environment}}\"
             }
         }
     }",

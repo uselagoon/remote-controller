@@ -24,6 +24,15 @@ KIND_NETWORK ?= remote-controller
 
 TIMEOUT = 30m
 
+
+# by default lagoon-remote is installed from the published lagoon helm repository.
+# set LAGOON_REMOTE_CHART_REF to a branch, tag, or commit of LAGOON_REMOTE_CHART_REPO to check it out
+# and install the lagoon-remote chart from source instead, eg:
+#   make kind/test-e2e LAGOON_REMOTE_CHART_REF=my-feature-branch
+LAGOON_REMOTE_CHART_REPO ?= https://github.com/uselagoon/lagoon-charts.git
+LAGOON_REMOTE_CHART_REF ?= lagoon-docker-host-operator
+LAGOON_REMOTE_CHART_DIR ?= $(shell pwd)/local-dev/lagoon-charts
+
 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
 KIND_VERSION = v0.33.0
 # renovate: datasource=docker depName=kindest/node
@@ -339,12 +348,28 @@ install-registry: install-ingress
 # specify how many docker hosts should be used in the test suite
 DOCKERHOST_REPLICAS=3
 
-# installs lagoon-remote mainly for the docker-host, deletes the network policy for test controller access
+.PHONY: checkout-lagoon-remote-chart
+checkout-lagoon-remote-chart:
+	@if [ -n "$(LAGOON_REMOTE_CHART_REF)" ]; then \
+		set -e; \
+		if [ ! -d "$(LAGOON_REMOTE_CHART_DIR)/.git" ]; then \
+			git clone $(LAGOON_REMOTE_CHART_REPO) $(LAGOON_REMOTE_CHART_DIR); \
+		fi; \
+		git -C $(LAGOON_REMOTE_CHART_DIR) remote set-url origin $(LAGOON_REMOTE_CHART_REPO); \
+		git -C $(LAGOON_REMOTE_CHART_DIR) fetch --tags --force origin; \
+		git -C $(LAGOON_REMOTE_CHART_DIR) checkout --force --detach \
+			"$$(git -C $(LAGOON_REMOTE_CHART_DIR) rev-parse --verify --quiet origin/$(LAGOON_REMOTE_CHART_REF) || echo $(LAGOON_REMOTE_CHART_REF))"; \
+		for repo in $$(grep -E '^[[:space:]]*repository:[[:space:]]*https?://' $(LAGOON_REMOTE_CHART_DIR)/charts/lagoon-remote/Chart.yaml | awk '{print $$2}' | sort -u); do \
+			$(HELM) repo add "dep-$$(echo $$repo | md5sum | cut -c1-8)" $$repo --force-update; \
+		done; \
+		$(HELM) dependency build $(LAGOON_REMOTE_CHART_DIR)/charts/lagoon-remote; \
+	fi
+
+# installs lagoon-remote mainly for the docker-host, which is provisioned by the docker-host-operator from a LagoonDockerHost
 # the controller would normally be installed in the lagoon namespace, not for this test-suite to aid in re-running capabilities
-# without having to reinstall everything
-# the loop at the end to patch the services is required until https://github.com/uselagoon/lagoon-charts/pull/769 is released
+# without having to reinstall everything, so the docker-host discovery network policy admits pods from every namespace
 .PHONY: install-lagoon-remote
-install-lagoon-remote: install-registry
+install-lagoon-remote: install-registry checkout-lagoon-remote-chart
 	$(HELM) upgrade \
 		--install \
 		--create-namespace \
@@ -352,17 +377,16 @@ install-lagoon-remote: install-registry
 		--wait \
 		--timeout $(TIMEOUT) \
 		--set "lagoon-build-deploy.enabled=false" \
-		--set "dockerHost.registry=registry.$$($(KUBECTL) -n ingress-nginx get services ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0].ip}').nip.io" \
-		--set "dockerHost.storage.size=10Gi" \
-		--set "dockerHost.replicaCount=$(DOCKERHOST_REPLICAS)" \
+		--set "dockerHost.spec.registry=registry.$$($(KUBECTL) -n ingress-nginx get services ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0].ip}').nip.io" \
+		--set "dockerHost.spec.storage.size=10Gi" \
+		--set "dockerHost.spec.minReplicas=$(DOCKERHOST_REPLICAS)" \
+		--set "dockerHost.spec.maxReplicas=$(DOCKERHOST_REPLICAS)" \
+		--set-json 'dockerHost.spec.networkPolicy.discovery.from=[{"namespaceSelector":{}}]' \
 		--set "dbaas-operator.enabled=false" \
 		lagoon \
-		lagoon/lagoon-remote
-	$(KUBECTL) -n lagoon delete networkpolicy lagoon-lagoon-remote-docker-host
-	number=0; while [[ $$number -lt $(DOCKERHOST_REPLICAS) ]]; do \
-		$(KUBECTL) -n lagoon patch service docker-host-$$number -p '{"metadata": {"labels": {"dockerhost.lagoon.sh/dedicated": "true"}}}' ;\
-		((number=number+1)); \
-	done
+		$(if $(LAGOON_REMOTE_CHART_REF),$(LAGOON_REMOTE_CHART_DIR)/charts/lagoon-remote,lagoon/lagoon-remote)
+	$(KUBECTL) -n lagoon wait --for=jsonpath='{.status.readyReplicas}'=$(DOCKERHOST_REPLICAS) \
+		lagoondockerhost/lagoon-remote-docker-host --timeout=$(TIMEOUT)
 
 .PHONY: create-kind-cluster
 create-kind-cluster: local-dev/tools helm/repos
@@ -432,7 +456,7 @@ test-e2e: build-task-image generate-broker-certs
 	export HARBOR_VERSION=$(HARBOR_VERSION) && \
 	export KUBECTL_PATH=$(if $(KUBECTL),$(KUBECTL),kubectl) && \
 	export OVERRIDE_BUILD_DEPLOY_DIND_IMAGE=$(OVERRIDE_BUILD_DEPLOY_DIND_IMAGE) && \
-	go test ./test/e2e/ -v -ginkgo.v -timeout 20m
+	go test ./test/e2e/ -v -ginkgo.v -timeout 30m
 
 .PHONY: github/test-e2e
 github/test-e2e: local-dev/tools install-lagoon-remote

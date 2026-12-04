@@ -59,6 +59,12 @@ func testTaskQoS(timeout string, duration, interval time.Duration) {
 	time.Sleep(5 * time.Second)
 	for _, task := range tasks {
 		ginkgo.By("validating that the LagoonTask task pod is created")
+		waitTimeout := timeout
+		if task.Name == "4xpyz5m" {
+			// this task is expected to be queued, and a pod that completes never becomes ready,
+			// so waiting the full timeout would only slow the suite down
+			waitTimeout = "15s"
+		}
 		cmd := exec.Command(
 			utils.Kubectl(),
 			"-n", task.Namespace,
@@ -66,7 +72,7 @@ func testTaskQoS(timeout string, duration, interval time.Duration) {
 			"--for=condition=Ready",
 			"pod",
 			fmt.Sprintf("lagoon-task-%s", task.Name),
-			fmt.Sprintf("--timeout=%s", timeout),
+			fmt.Sprintf("--timeout=%s", waitTimeout),
 		)
 		_, err := utils.Run(cmd)
 		if task.Name == "4xpyz5m" {

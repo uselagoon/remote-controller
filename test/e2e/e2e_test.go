@@ -65,7 +65,7 @@ var (
 	deletePolicyWant        = `{"algorithm":"or","rules":[],"scope":{"level":"project"},"trigger":{"kind":"Schedule","settings":{"cron":""}}}`
 	createPolicyWant2       = `{"algorithm":"or","rules":[{"action":"retain","params":{"latestPulledN":3},"scope_selectors":{"repository":[{"decoration":"repoMatches","kind":"doublestar","pattern":"[^pr\\-]*/*"}]},"tag_selectors":[{"decoration":"matches","extras":"{\"untagged\":true}","kind":"doublestar","pattern":"**"}],"template":"latestPulledN"},{"action":"retain","params":{"latestPushedK":2},"scope_selectors":{"repository":[{"decoration":"repoMatches","kind":"doublestar","pattern":"[^pr\\-]*/*"}]},"tag_selectors":[{"decoration":"matches","extras":"{\"untagged\":true}","kind":"doublestar","pattern":"**"}],"template":"latestPushedK"}],"scope":{"level":"project"},"trigger":{"kind":"Schedule","settings":{"cron":"0 3 3 * * 3"}}}`
 	deletePolicyWant2       = `{"algorithm":"or","rules":[],"scope":{"level":"project"},"trigger":{"kind":"Schedule","settings":{"cron":""}}}`
-	projectRepositoriesWant = `[{"artifact_count":1,"name":"nginx-example/dev8/nginx"},{"artifact_count":1,"name":"nginx-example/dev7/nginx"},{"artifact_count":1,"name":"nginx-example/dev6/nginx"},{"artifact_count":1,"name":"nginx-example/dev5/nginx"},{"artifact_count":1,"name":"nginx-example/dev4/nginx"},{"artifact_count":1,"name":"nginx-example/dev3/nginx"},{"artifact_count":1,"name":"nginx-example/dev2/nginx"},{"artifact_count":1,"name":"nginx-example/dev1/nginx"},{"artifact_count":1,"name":"nginx-example/main/nginx"}]`
+	projectRepositoriesWant = `[{"artifact_count":1,"name":"nginx-example/dev14/nginx"},{"artifact_count":1,"name":"nginx-example/dev13/nginx"},{"artifact_count":1,"name":"nginx-example/dev12/nginx"},{"artifact_count":1,"name":"nginx-example/dev11/nginx"},{"artifact_count":1,"name":"nginx-example/dev10/nginx"},{"artifact_count":1,"name":"nginx-example/dev9/nginx"},{"artifact_count":1,"name":"nginx-example/dev8/nginx"},{"artifact_count":1,"name":"nginx-example/dev7/nginx"},{"artifact_count":1,"name":"nginx-example/dev6/nginx"},{"artifact_count":1,"name":"nginx-example/dev5/nginx"},{"artifact_count":1,"name":"nginx-example/dev4/nginx"},{"artifact_count":1,"name":"nginx-example/dev3/nginx"},{"artifact_count":1,"name":"nginx-example/dev2/nginx"},{"artifact_count":1,"name":"nginx-example/dev1/nginx"},{"artifact_count":1,"name":"nginx-example/main/nginx"}]`
 )
 
 func init() {
@@ -106,15 +106,9 @@ var _ = Describe("controller", Ordered, func() {
 		// when running a re-test, it is best to make sure the old namespace doesn't exist
 		By("removing existing test resources")
 		// remove the old namespace
-		utils.CleanupNamespace("nginx-example-main")
-		utils.CleanupNamespace("nginx-example-dev1")
-		utils.CleanupNamespace("nginx-example-dev2")
-		utils.CleanupNamespace("nginx-example-dev3")
-		utils.CleanupNamespace("nginx-example-dev4")
-		utils.CleanupNamespace("nginx-example-dev5")
-		utils.CleanupNamespace("nginx-example-dev6")
-		utils.CleanupNamespace("nginx-example-dev7")
-		utils.CleanupNamespace("nginx-example-dev8")
+		for _, env := range qosEnvironments() {
+			utils.CleanupNamespace(fmt.Sprintf("nginx-example-%s", env))
+		}
 
 		By("delete harbor project")
 		_ = utils.DeleteHarborProject(ip, "nginx-example")
@@ -477,8 +471,9 @@ var _ = Describe("controller", Ordered, func() {
 			}
 			EventuallyWithOffset(1, verifyRobotCredentialsRotate, duration, interval).Should(Succeed())
 
-			// this tests the build qos functionality by starting 4 builds with a qos of max 3 (defined in the controller config provided by kustomize)
-			testBuildQoS(timeout, duration, interval)
+			// this tests the build qos functionality (limits defined in the controller config provided by kustomize),
+			// and that the docker-hosts scale with the build queue, starting from a single docker-host
+			testDockerHostScaling(namespace, timeout, duration, interval)
 
 			// test the harbor policy cleanup process
 			By("check harbor project policies before creating policy")
@@ -542,27 +537,12 @@ var _ = Describe("controller", Ordered, func() {
 			time.Sleep(5 * time.Second)
 
 			By("delete environments via rabbitmq")
-			for _, env := range []string{"main", "dev1", "dev2", "dev3", "dev4", "dev5", "dev6", "dev7", "dev8"} {
-				cmd = exec.Command(
-					"curl",
-					"-s",
-					"-u",
-					"guest:guest",
-					"-H",
-					"'Accept: application/json'",
-					"-H",
-					"'Content-Type:application/json'",
-					"-X",
-					"POST",
-					"-d",
-					fmt.Sprintf("@test/e2e/testdata/remove-environment-%s.json", env),
-					"http://172.17.0.1:15672/api/exchanges/%2f/lagoon-tasks/publish",
-				)
-				_, err = utils.Run(cmd)
+			for _, env := range qosEnvironments() {
+				err = utils.PublishTemplate("test/e2e/testdata/templates/remove-environment.json.tmpl", struct{ Environment string }{env})
 				ExpectWithOffset(1, err).NotTo(HaveOccurred())
 			}
 			By("validating that the namespaces are deleted")
-			for _, env := range []string{"main", "dev1", "dev2", "dev3", "dev4", "dev5", "dev6", "dev7", "dev8"} {
+			for _, env := range qosEnvironments() {
 				verifyNamespaceRemoved := func() error {
 					cmd = exec.Command(utils.Kubectl(), "get",
 						"namespace", fmt.Sprintf("nginx-example-%s", env),

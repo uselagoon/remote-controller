@@ -3,8 +3,8 @@
         \"projectName\": \"nginx-example\",
         \"type\":\"branch\",
         \"forceDeleteProductionEnvironment\":true,
-        \"branch\":\"dev8\",
-        \"openshiftProjectName\":\"nginx-example-dev8\"
+        \"branch\":\"{{.Environment}}\",
+        \"openshiftProjectName\":\"nginx-example-{{.Environment}}\"
     }",
 "payload_encoding":"string"
 }

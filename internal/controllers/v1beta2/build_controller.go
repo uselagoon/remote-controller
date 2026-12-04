@@ -26,7 +26,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	lagooncrd "github.com/uselagoon/remote-controller/api/lagoon/v1beta2"
 	"github.com/uselagoon/remote-controller/internal/dockerhost"
@@ -199,10 +203,31 @@ func (r *LagoonBuildReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 // SetupWithManager sets up the controller with the given manager
 // and we set it to watch LagoonBuilds
 func (r *LagoonBuildReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&lagooncrd.LagoonBuild{}).
-		WithEventFilter(BuildPredicates{
+	bldr := ctrl.NewControllerManagedBy(mgr).
+		For(&lagooncrd.LagoonBuild{}, builder.WithPredicates(BuildPredicates{
 			ControllerNamespace: r.ControllerNamespace,
-		}).
-		Complete(r)
+		}))
+	if r.DockerHost.ScalingEnabled() {
+		scaleObj := dockerhost.NewScaleObject()
+		gvk := scaleObj.GroupVersionKind()
+		if _, err := mgr.GetRESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version); err != nil {
+			r.Log.Info("LagoonDockerHost CRD not available, not watching for docker-host capacity changes", "error", err.Error())
+		} else {
+			name, namespace := r.DockerHost.ScaleName, r.DockerHost.DockerHostNamespace
+			bldr = bldr.Watches(scaleObj,
+				handler.EnqueueRequestsFromMapFunc(r.dockerHostRequests),
+				builder.WithPredicates(predicate.Funcs{
+					CreateFunc: func(e event.CreateEvent) bool {
+						return e.Object.GetName() == name && e.Object.GetNamespace() == namespace
+					},
+					UpdateFunc: func(e event.UpdateEvent) bool {
+						return e.ObjectNew.GetName() == name && e.ObjectNew.GetNamespace() == namespace &&
+							dockerhost.ReadyReplicas(e.ObjectOld) != dockerhost.ReadyReplicas(e.ObjectNew)
+					},
+					DeleteFunc:  func(event.DeleteEvent) bool { return false },
+					GenericFunc: func(event.GenericEvent) bool { return false },
+				}))
+		}
+	}
+	return bldr.Complete(r)
 }

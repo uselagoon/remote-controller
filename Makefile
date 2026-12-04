@@ -377,11 +377,11 @@ install-lagoon-remote: install-registry checkout-lagoon-remote-chart
 		--wait \
 		--timeout $(TIMEOUT) \
 		--set "lagoon-build-deploy.enabled=false" \
-		--set "dockerHost.spec.registry=registry.$$($(KUBECTL) -n ingress-nginx get services ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0].ip}').nip.io" \
-		--set "dockerHost.spec.storage.size=10Gi" \
-		--set "dockerHost.spec.minReplicas=$(DOCKERHOST_REPLICAS)" \
-		--set "dockerHost.spec.maxReplicas=$(DOCKERHOST_REPLICAS)" \
-		--set-json 'dockerHost.spec.networkPolicy.discovery.from=[{"namespaceSelector":{}}]' \
+		--set "dockerHost.registry=registry.$$($(KUBECTL) -n ingress-nginx get services ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0].ip}').nip.io" \
+		--set "dockerHost.storage.size=10Gi" \
+		--set "dockerHost.minReplicas=$(DOCKERHOST_REPLICAS)" \
+		--set "dockerHost.maxReplicas=$(DOCKERHOST_REPLICAS)" \
+		--set-json 'dockerHost.networkPolicy.discovery.from=[{"namespaceSelector":{}}]' \
 		--set "dbaas-operator.enabled=false" \
 		lagoon \
 		$(if $(LAGOON_REMOTE_CHART_REF),$(LAGOON_REMOTE_CHART_DIR)/charts/lagoon-remote,lagoon/lagoon-remote)

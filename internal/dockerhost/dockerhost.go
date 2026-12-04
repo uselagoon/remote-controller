@@ -31,6 +31,11 @@ type DockerHost struct {
 	minHosts   atomic.Int64
 }
 
+// ScalingEnabled reports whether a LagoonDockerHost is configured for scaling.
+func (d *DockerHost) ScalingEnabled() bool {
+	return d != nil && d.ScaleName != ""
+}
+
 func (d *DockerHost) AssignDockerHost(buildName, reuseIdentifier string, qosMax int) string {
 	ctx := context.TODO()
 	dockerHost := d.defaultHost()

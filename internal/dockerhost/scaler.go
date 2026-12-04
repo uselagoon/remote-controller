@@ -44,17 +44,25 @@ func desiredReplicas(current, minReplicas int64, maxReplicas *int64, qosMax, mul
 // EffectiveQoS scales a qos limit, which is defined for a pool running minReplicas docker-hosts, by the number of
 // ready docker-hosts. Without the LagoonDockerHost resource the limit is returned unchanged.
 func (d *DockerHost) EffectiveQoS(limit int) int {
-	return scaleLimit(limit, d.readyHosts.Load(), d.minHosts.Load())
+	minReplicas := d.minHosts.Load()
+	if minReplicas < 1 {
+		return limit
+	}
+	return scaleLimit(limit, d.readyHosts.Load(), minReplicas)
 }
 
 func scaleLimit(limit int, ready, minReplicas int64) int {
 	if minReplicas < 1 {
 		minReplicas = 1
 	}
-	if ready <= minReplicas {
-		return limit
+	if ready < 1 || limit < 1 {
+		return 0
 	}
-	return int(int64(limit) * ready / minReplicas)
+	scaled := int(int64(limit) * ready / minReplicas)
+	if scaled < 1 {
+		scaled = 1
+	}
+	return scaled
 }
 
 // ScaleForQueue scales the named LagoonDockerHost in the docker-host namespace based on the build queue.
@@ -87,7 +95,7 @@ func (d *DockerHost) ScaleForQueue(ctx context.Context, qosMax, queued, running 
 	}
 	ready, _, _ := unstructured.NestedInt64(item.Object, "status", "readyReplicas")
 	d.readyHosts.Store(ready)
-	d.minHosts.Store(minReplicas)
+	d.minHosts.Store(max(minReplicas, 1))
 	desired := desiredReplicas(current, minReplicas, maxReplicas, qosMax, d.ScaleMultiplier, queued, running)
 	if desired == current {
 		return

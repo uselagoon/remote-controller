@@ -17,14 +17,18 @@ limitations under the License.
 package utils
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"text/template"
 	"time"
 
 	harborclientv5 "github.com/mittwald/goharbor-client/v5/apiv2"
@@ -73,10 +77,16 @@ func StartLocalServices() error {
 	if err != nil {
 		return err
 	}
-	time.Sleep(10 * time.Second)
-	cmd = exec.Command("docker", "compose", "exec", "local-broker", "rabbitmqadmin", "declare", "exchange", "--vhost=/", "name=lagoon-logs", "type=direct")
-	_, err = Run(cmd)
-	return err
+	// the broker takes a few seconds to accept commands after the container starts
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		cmd = exec.Command("docker", "compose", "exec", "local-broker", "rabbitmqadmin", "declare", "exchange", "--vhost=/", "name=lagoon-logs", "type=direct")
+		_, err = Run(cmd)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // StopLocalServices stops local services
@@ -89,22 +99,19 @@ func StopLocalServices() {
 
 // SeedDockerHosts seeds the dockerhosts with the main image used during the tests of builds
 func SeedDockerHosts() error {
-	cmd := exec.Command("kubectl", "-n", "lagoon", "exec", "lagoon-lagoon-remote-docker-host-0", "--", "docker", "pull", "uselagoon/nginx:25.5.0")
-	_, err := Run(cmd)
-	if err != nil {
-		return err
+	hosts := []string{"lagoon-remote-docker-host-0", "lagoon-remote-docker-host-1", "lagoon-remote-docker-host-2"}
+	errs := make([]error, len(hosts))
+	var wg sync.WaitGroup
+	for idx, host := range hosts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cmd := exec.Command("kubectl", "-n", "lagoon", "exec", fmt.Sprintf("deploy/%s", host), "--", "docker", "pull", "uselagoon/nginx:25.5.0")
+			_, errs[idx] = Run(cmd)
+		}()
 	}
-	cmd = exec.Command("kubectl", "-n", "lagoon", "exec", "lagoon-lagoon-remote-docker-host-1", "--", "docker", "pull", "uselagoon/nginx:25.5.0")
-	_, err = Run(cmd)
-	if err != nil {
-		return err
-	}
-	cmd = exec.Command("kubectl", "-n", "lagoon", "exec", "lagoon-lagoon-remote-docker-host-2", "--", "docker", "pull", "uselagoon/nginx:25.5.0")
-	_, err = Run(cmd)
-	if err != nil {
-		return err
-	}
-	return nil
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // CleanupNamespace cleans up a namespace and all potentially stuck resources
@@ -209,6 +216,15 @@ func InstallK8upCRD(version string) error {
 	}
 	cmd = exec.Command(kubectlPath, "create", "-f", role)
 	_, err = Run(cmd)
+	if err != nil {
+		return err
+	}
+	crdName := "restores.backup.appuio.ch"
+	if version == "k8up-v1" {
+		crdName = "restores.k8up.io"
+	}
+	cmd = exec.Command(kubectlPath, "wait", "--for=condition=Established", fmt.Sprintf("crd/%s", crdName), "--timeout=60s")
+	_, err = Run(cmd)
 	return err
 }
 
@@ -260,6 +276,40 @@ func PublishMessage(file string) error {
 	)
 	_, err := Run(cmd)
 	return err
+}
+
+// RenderTemplate renders a text template file with the given data.
+func RenderTemplate(templatePath string, data any) ([]byte, error) {
+	tmpl, err := template.ParseFiles(templatePath)
+	if err != nil {
+		return nil, err
+	}
+	var rendered bytes.Buffer
+	if err := tmpl.Execute(&rendered, data); err != nil {
+		return nil, err
+	}
+	return rendered.Bytes(), nil
+}
+
+// PublishTemplate renders a message template and publishes the result.
+func PublishTemplate(templatePath string, data any) error {
+	rendered, err := RenderTemplate(templatePath, data)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp("", "e2e-message-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(rendered); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return PublishMessage(fmt.Sprintf("@%s", file.Name()))
 }
 
 func harborClient(ip string) (*harborclientv5.RESTClient, error) {

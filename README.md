@@ -32,6 +32,8 @@ The controller can scale a `LagoonDockerHost` resource (`crd.lagoon.sh/v1alpha1`
 
 The resource to scale is named by `--docker-host-scale-name` (env `DOCKERHOST_SCALE_NAME`, default `lagoon-remote-docker-host`) and is looked up in the `--docker-host-namespace` namespace. Only `spec.replicas` is changed, and it is always kept between the resource's `spec.minReplicas` and `spec.maxReplicas`. If the resource or the CRD does not exist, scaling is skipped and the QoS limits are unchanged. Set the name to an empty string to disable scaling.
 
+The `LagoonDockerHost` CRD must be installed before the controller starts. The controller only watches for docker-host readiness changes if the CRD exists at startup; if it is installed later, restart the controller so capacity changes are picked up immediately rather than on the next build event.
+
 ### Scaling up
 
 The `--qos-max-builds` and `--qos-total-builds` limits describe the capacity of a docker-host pool running `minReplicas` docker-hosts. One replica is added for every `multiplier * qos-max-builds` builds in the queue, where the multiplier is set by `--docker-host-scale-multiplier` (env `DOCKERHOST_SCALE_MULTIPLIER`, default `3`). A value of 0 or less disables scaling up.

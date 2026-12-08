@@ -137,7 +137,8 @@ helm/repos: local-dev/helm
 	$(HELM) repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
 	$(HELM) repo add jetstack https://charts.jetstack.io
 	$(HELM) repo add metallb https://metallb.github.io/metallb
-	$(HELM) repo update
+	# only update required repos
+	$(HELM) repo update lagoon harbor ingress-nginx jetstack metallb
 
 ARCH := $(shell uname | tr '[:upper:]' '[:lower:]')
 
@@ -429,7 +430,7 @@ test-e2e: build-task-image generate-broker-certs
 		echo -n "Do you want to continue? [y/N] " && read ans && if [[ $${ans:-'N'} = 'y' ]]; then echo -n ""; else exit 1; fi \
 	fi
 	export HARBOR_VERSION=$(HARBOR_VERSION) && \
-	export KUBECTL_PATH=$(KUBECTL) && \
+	export KUBECTL_PATH=$(if $(KUBECTL),$(KUBECTL),kubectl) && \
 	export OVERRIDE_BUILD_DEPLOY_DIND_IMAGE=$(OVERRIDE_BUILD_DEPLOY_DIND_IMAGE) && \
 	go test ./test/e2e/ -v -ginkgo.v -timeout 20m
 

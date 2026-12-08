@@ -54,12 +54,15 @@ func init() {
 	} else {
 		kindPath = "kind"
 	}
-	if v, ok := os.LookupEnv("KUBECTL_PATH"); ok {
-		kubectlPath = v
-	} else {
-		kubectlPath = "kubectl"
-	}
+	kubectlPath = resolveKubectlPath()
 	fmt.Println(kubectlPath, kindPath)
+}
+
+func resolveKubectlPath() string {
+	if v, ok := os.LookupEnv("KUBECTL_PATH"); ok && v != "" {
+		return v
+	}
+	return "kubectl"
 }
 
 func Kubectl() string {

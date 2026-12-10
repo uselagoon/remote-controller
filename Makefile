@@ -16,16 +16,20 @@ OVERRIDE_BUILD_DEPLOY_DIND_IMAGE ?= uselagoon/build-deploy-image:main
 
 INGRESS_VERSION=4.9.1
 
-HARBOR_VERSION=1.18.0
+# renovate: datasource=helm depName=harbor registryUrl=https://helm.goharbor.io
+HARBOR_VERSION=1.19.5
 
 KIND_CLUSTER ?= remote-controller
 KIND_NETWORK ?= remote-controller
 
 TIMEOUT = 30m
 
-KIND_VERSION = v0.27.0
-KUBECTL_VERSION := v1.32.3
-HELM_VERSION := v3.16.1
+# renovate: datasource=github-releases depName=kubernetes-sigs/kind
+KIND_VERSION = v0.33.0
+# renovate: datasource=docker depName=kindest/node
+KINDEST_NODE_VERSION = v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+KUBECTL_VERSION := $(firstword $(subst @, ,$(KINDEST_NODE_VERSION)))
+HELM_VERSION := v4.3.3
 GOJQ_VERSION = v0.12.16
 KUSTOMIZE_VERSION := v5.4.3
 
@@ -133,7 +137,8 @@ helm/repos: local-dev/helm
 	$(HELM) repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
 	$(HELM) repo add jetstack https://charts.jetstack.io
 	$(HELM) repo add metallb https://metallb.github.io/metallb
-	$(HELM) repo update
+	# only update required repos
+	$(HELM) repo update lagoon harbor ingress-nginx jetstack metallb
 
 ARCH := $(shell uname | tr '[:upper:]' '[:lower:]')
 
@@ -261,7 +266,7 @@ install-metallb:
 		--namespace metallb-system  \
 		--wait \
 		--timeout $(TIMEOUT) \
-		--version=v0.13.12 \
+		--version=0.13.12 \
 		metallb \
 		metallb/metallb && \
 	$$(envsubst < test-resources/test-suite.metallb-pool.yaml.tpl > test-resources/test-suite.metallb-pool.yaml) && \
@@ -363,7 +368,7 @@ install-lagoon-remote: install-registry
 create-kind-cluster: local-dev/tools helm/repos
 	docker network inspect $(KIND_NETWORK) >/dev/null || docker network create $(KIND_NETWORK) \
 		&& export KIND_EXPERIMENTAL_DOCKER_NETWORK=$(KIND_NETWORK) \
- 		&& $(KIND) create cluster --wait=60s --name=$(KIND_CLUSTER) --config=test-resources/test-suite.kind-config.yaml
+ 		&& $(KIND) create cluster --image=kindest/node:$(KINDEST_NODE_VERSION) --wait=60s --name=$(KIND_CLUSTER) --config=test-resources/test-suite.kind-config.yaml
 	LAGOON_KIND_CIDR_BLOCK=$$(docker network inspect $(KIND_NETWORK) | $(JQ) '.[].Containers[].IPv4Address' | tr -d '"') \
 		&& export KIND_NODE_IP=$$(echo $${LAGOON_KIND_CIDR_BLOCK%???} | awk -F'.' '{print $$1,$$2,$$3,240}' OFS='.') \
 		&& envsubst < test-resources/test-suite.registry.toml.tpl > test-resources/test-suite.registry.toml \
@@ -425,7 +430,7 @@ test-e2e: build-task-image generate-broker-certs
 		echo -n "Do you want to continue? [y/N] " && read ans && if [[ $${ans:-'N'} = 'y' ]]; then echo -n ""; else exit 1; fi \
 	fi
 	export HARBOR_VERSION=$(HARBOR_VERSION) && \
-	export KUBECTL_PATH=$(KUBECTL) && \
+	export KUBECTL_PATH=$(if $(KUBECTL),$(KUBECTL),kubectl) && \
 	export OVERRIDE_BUILD_DEPLOY_DIND_IMAGE=$(OVERRIDE_BUILD_DEPLOY_DIND_IMAGE) && \
 	go test ./test/e2e/ -v -ginkgo.v -timeout 20m
 

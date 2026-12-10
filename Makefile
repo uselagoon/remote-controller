@@ -17,7 +17,7 @@ OVERRIDE_BUILD_DEPLOY_DIND_IMAGE ?= uselagoon/build-deploy-image:main
 INGRESS_VERSION=4.9.1
 
 # renovate: datasource=helm depName=harbor registryUrl=https://helm.goharbor.io
-HARBOR_VERSION=1.19.5
+HARBOR_VERSION=1.20.0
 
 KIND_CLUSTER ?= remote-controller
 KIND_NETWORK ?= remote-controller

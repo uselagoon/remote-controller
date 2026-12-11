@@ -86,12 +86,14 @@ func (m *Messenger) Consumer(targetName string) {
 	// Handle any tasks that go to the `builddeploy` queue
 	opLog.Info("Listening for lagoon-tasks:" + targetName + ":builddeploy")
 	err = messageQueue.SetConsumerHandler("builddeploy-queue", func(message mq.Message) {
-		if err == nil {
-			// unmarshal the body into a lagoonbuild
-			newBuild := &lagoonv1beta2.LagoonBuild{}
-			_ = json.Unmarshal(message.Body(), newBuild)
-			m.handleBuildMessage(ctx, opLog, newBuild)
+		// unmarshal the body into a lagoonbuild
+		newBuild := &lagoonv1beta2.LagoonBuild{}
+		if err := json.Unmarshal(message.Body(), newBuild); err != nil {
+			opLog.Error(err, "Failed to unmarshal builddeploy task")
+			_ = message.Ack(false)
+			return
 		}
+		m.handleBuildMessage(ctx, opLog, newBuild)
 		_ = message.Ack(false) // ack to remove from queue
 	})
 	if err != nil {

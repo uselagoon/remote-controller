@@ -65,7 +65,7 @@ var (
 	deletePolicyWant        = `{"algorithm":"or","rules":[],"scope":{"level":"project"},"trigger":{"kind":"Schedule","settings":{"cron":""}}}`
 	createPolicyWant2       = `{"algorithm":"or","rules":[{"action":"retain","params":{"latestPulledN":3},"scope_selectors":{"repository":[{"decoration":"repoMatches","kind":"doublestar","pattern":"[^pr\\-]*/*"}]},"tag_selectors":[{"decoration":"matches","extras":"{\"untagged\":true}","kind":"doublestar","pattern":"**"}],"template":"latestPulledN"},{"action":"retain","params":{"latestPushedK":2},"scope_selectors":{"repository":[{"decoration":"repoMatches","kind":"doublestar","pattern":"[^pr\\-]*/*"}]},"tag_selectors":[{"decoration":"matches","extras":"{\"untagged\":true}","kind":"doublestar","pattern":"**"}],"template":"latestPushedK"}],"scope":{"level":"project"},"trigger":{"kind":"Schedule","settings":{"cron":"0 3 3 * * 3"}}}`
 	deletePolicyWant2       = `{"algorithm":"or","rules":[],"scope":{"level":"project"},"trigger":{"kind":"Schedule","settings":{"cron":""}}}`
-	projectRepositoriesWant = `[{"artifact_count":1,"name":"nginx-example/dev8/nginx"},{"artifact_count":1,"name":"nginx-example/dev7/nginx"},{"artifact_count":1,"name":"nginx-example/dev6/nginx"},{"artifact_count":1,"name":"nginx-example/dev5/nginx"},{"artifact_count":1,"name":"nginx-example/dev4/nginx"},{"artifact_count":1,"name":"nginx-example/dev3/nginx"},{"artifact_count":1,"name":"nginx-example/dev2/nginx"},{"artifact_count":1,"name":"nginx-example/dev1/nginx"},{"artifact_count":1,"name":"nginx-example/main/nginx"}]`
+	projectRepositoriesWant = `[{"artifact_count":1,"name":"nginx-example/dev14/nginx"},{"artifact_count":1,"name":"nginx-example/dev13/nginx"},{"artifact_count":1,"name":"nginx-example/dev12/nginx"},{"artifact_count":1,"name":"nginx-example/dev11/nginx"},{"artifact_count":1,"name":"nginx-example/dev10/nginx"},{"artifact_count":1,"name":"nginx-example/dev9/nginx"},{"artifact_count":1,"name":"nginx-example/dev8/nginx"},{"artifact_count":1,"name":"nginx-example/dev7/nginx"},{"artifact_count":1,"name":"nginx-example/dev6/nginx"},{"artifact_count":1,"name":"nginx-example/dev5/nginx"},{"artifact_count":1,"name":"nginx-example/dev4/nginx"},{"artifact_count":1,"name":"nginx-example/dev3/nginx"},{"artifact_count":1,"name":"nginx-example/dev2/nginx"},{"artifact_count":1,"name":"nginx-example/dev1/nginx"},{"artifact_count":1,"name":"nginx-example/main/nginx"}]`
 )
 
 func init() {
@@ -106,15 +106,9 @@ var _ = Describe("controller", Ordered, func() {
 		// when running a re-test, it is best to make sure the old namespace doesn't exist
 		By("removing existing test resources")
 		// remove the old namespace
-		utils.CleanupNamespace("nginx-example-main")
-		utils.CleanupNamespace("nginx-example-dev1")
-		utils.CleanupNamespace("nginx-example-dev2")
-		utils.CleanupNamespace("nginx-example-dev3")
-		utils.CleanupNamespace("nginx-example-dev4")
-		utils.CleanupNamespace("nginx-example-dev5")
-		utils.CleanupNamespace("nginx-example-dev6")
-		utils.CleanupNamespace("nginx-example-dev7")
-		utils.CleanupNamespace("nginx-example-dev8")
+		for _, env := range qosEnvironments() {
+			utils.CleanupNamespace(fmt.Sprintf("nginx-example-%s", env))
+		}
 
 		By("delete harbor project")
 		_ = utils.DeleteHarborProject(ip, "nginx-example")
@@ -235,8 +229,6 @@ var _ = Describe("controller", Ordered, func() {
 			By("start metrics consumer")
 			Expect(utils.StartMetricsConsumer()).To(Succeed())
 
-			time.Sleep(10 * time.Second)
-
 			By("validating that lagoonbuilds are working")
 			for _, name := range []string{"7m5zypx", "8m5zypx", "9m5zypx"} {
 				if name == "8m5zypx" {
@@ -255,9 +247,18 @@ var _ = Describe("controller", Ordered, func() {
 					ExpectWithOffset(1, err).NotTo(HaveOccurred())
 				}
 
-				time.Sleep(10 * time.Second)
-
 				By("validating that the LagoonBuild build pod is created")
+				cmd = exec.Command(
+					utils.Kubectl(),
+					"-n", "nginx-example-main",
+					"wait",
+					"--for=create",
+					"pod",
+					fmt.Sprintf("lagoon-build-%s", name),
+					fmt.Sprintf("--timeout=%s", timeout),
+				)
+				_, err = utils.Run(cmd)
+				ExpectWithOffset(1, err).NotTo(HaveOccurred())
 				cmd = exec.Command(
 					utils.Kubectl(),
 					"-n", "nginx-example-main",
@@ -380,8 +381,6 @@ var _ = Describe("controller", Ordered, func() {
 					_, err := utils.Run(cmd)
 					ExpectWithOffset(1, err).NotTo(HaveOccurred())
 				}
-				time.Sleep(10 * time.Second)
-
 				By("validating that the lagoon-task pod completes as expected")
 				verifyTaskPodCompletes := func() error {
 					// Validate pod status
@@ -420,13 +419,9 @@ var _ = Describe("controller", Ordered, func() {
 				err := utils.InstallK8upCRD(name)
 				ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
-				time.Sleep(10 * time.Second)
-
 				By(fmt.Sprintf("creating a %s restore task via rabbitmq", name))
 				err = utils.PublishMessage(fmt.Sprintf("@test/e2e/testdata/%s-restore.json", name))
 				ExpectWithOffset(1, err).NotTo(HaveOccurred())
-
-				time.Sleep(10 * time.Second)
 
 				By("validating that the restore is created")
 				restoreversion := "restores.k8up.io"
@@ -435,15 +430,23 @@ var _ = Describe("controller", Ordered, func() {
 				if name == "k8up-v1alpha1" {
 					restoreversion = "restores.backup.appuio.ch"
 				}
-				cmd = exec.Command(utils.Kubectl(), "get",
-					restoreversion, restore,
-					"-n", "nginx-example-main", "-o", fmt.Sprintf("go-template=%s", string(tmpl)),
-				)
-				result, err := utils.Run(cmd)
-				ExpectWithOffset(1, err).NotTo(HaveOccurred())
 				testResult, err := os.ReadFile(fmt.Sprintf("test/e2e/testdata/results/%s.yaml", name))
 				ExpectWithOffset(1, err).NotTo(HaveOccurred())
-				Expect(strings.TrimSpace(string(result))).To(Equal(string(testResult)))
+				verifyRestore := func() error {
+					cmd = exec.Command(utils.Kubectl(), "get",
+						restoreversion, restore,
+						"-n", "nginx-example-main", "-o", fmt.Sprintf("go-template=%s", string(tmpl)),
+					)
+					result, err := utils.Run(cmd)
+					if err != nil {
+						return err
+					}
+					if strings.TrimSpace(string(result)) != string(testResult) {
+						return fmt.Errorf("restore does not match the expected result: %s", result)
+					}
+					return nil
+				}
+				EventuallyWithOffset(1, verifyRestore, time.Minute, time.Second).Should(Succeed())
 			}
 
 			By("validating that the harbor robot credentials get rotated successfully")
@@ -477,8 +480,9 @@ var _ = Describe("controller", Ordered, func() {
 			}
 			EventuallyWithOffset(1, verifyRobotCredentialsRotate, duration, interval).Should(Succeed())
 
-			// this tests the build qos functionality by starting 4 builds with a qos of max 3 (defined in the controller config provided by kustomize)
-			testBuildQoS(timeout, duration, interval)
+			// this tests the build qos functionality (limits defined in the controller config provided by kustomize),
+			// and that the docker-hosts scale with the build queue, starting from a single docker-host
+			testDockerHostScaling(namespace, timeout, duration, interval)
 
 			// test the harbor policy cleanup process
 			By("check harbor project policies before creating policy")
@@ -491,42 +495,50 @@ var _ = Describe("controller", Ordered, func() {
 			By("creating harbor policy update via rabbitmq")
 			err = utils.PublishMessage("@test/e2e/testdata/create-retention-policy.json")
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			time.Sleep(10 * time.Second)
 			By("check harbor project policies after creating policy")
-			after, err := utils.QueryHarborProjectPolicies(ip, "nginx-example")
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			err = comparePolicy(createPolicyWant, after)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			EventuallyWithOffset(1, func() error {
+				current, err := utils.QueryHarborProjectPolicies(ip, "nginx-example")
+				if err != nil {
+					return err
+				}
+				return comparePolicy(createPolicyWant, current)
+			}, time.Minute, time.Second).Should(Succeed())
 
 			By("delete harbor policy via rabbitmq")
 			err = utils.PublishMessage("@test/e2e/testdata/remove-retention-policy.json")
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			time.Sleep(10 * time.Second)
 			By("check harbor project policies after deleting policy")
-			after, err = utils.QueryHarborProjectPolicies(ip, "nginx-example")
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			err = comparePolicy(deletePolicyWant, after)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			EventuallyWithOffset(1, func() error {
+				current, err := utils.QueryHarborProjectPolicies(ip, "nginx-example")
+				if err != nil {
+					return err
+				}
+				return comparePolicy(deletePolicyWant, current)
+			}, time.Minute, time.Second).Should(Succeed())
 
 			By("creating harbor policy 2 update via rabbitmq")
 			err = utils.PublishMessage("@test/e2e/testdata/create-retention-policy2.json")
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			time.Sleep(10 * time.Second)
 			By("check harbor project policies after creating policy 2")
-			after2, err := utils.QueryHarborProjectPolicies(ip, "nginx-example")
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			err = comparePolicy(createPolicyWant2, after2)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			EventuallyWithOffset(1, func() error {
+				current, err := utils.QueryHarborProjectPolicies(ip, "nginx-example")
+				if err != nil {
+					return err
+				}
+				return comparePolicy(createPolicyWant2, current)
+			}, time.Minute, time.Second).Should(Succeed())
 
 			By("delete harbor policy 2 via rabbitmq")
 			err = utils.PublishMessage("@test/e2e/testdata/remove-retention-policy.json")
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			time.Sleep(10 * time.Second)
 			By("check harbor project policies after deleting policy 2")
-			after, err = utils.QueryHarborProjectPolicies(ip, "nginx-example")
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
-			err = comparePolicy(deletePolicyWant2, after)
-			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			EventuallyWithOffset(1, func() error {
+				current, err := utils.QueryHarborProjectPolicies(ip, "nginx-example")
+				if err != nil {
+					return err
+				}
+				return comparePolicy(deletePolicyWant2, current)
+			}, time.Minute, time.Second).Should(Succeed())
 
 			By("check harbor project repositories before deleting environment")
 			before, err := utils.QueryHarborRepositories(ip, "nginx-example")
@@ -542,27 +554,12 @@ var _ = Describe("controller", Ordered, func() {
 			time.Sleep(5 * time.Second)
 
 			By("delete environments via rabbitmq")
-			for _, env := range []string{"main", "dev1", "dev2", "dev3", "dev4", "dev5", "dev6", "dev7", "dev8"} {
-				cmd = exec.Command(
-					"curl",
-					"-s",
-					"-u",
-					"guest:guest",
-					"-H",
-					"'Accept: application/json'",
-					"-H",
-					"'Content-Type:application/json'",
-					"-X",
-					"POST",
-					"-d",
-					fmt.Sprintf("@test/e2e/testdata/remove-environment-%s.json", env),
-					"http://172.17.0.1:15672/api/exchanges/%2f/lagoon-tasks/publish",
-				)
-				_, err = utils.Run(cmd)
+			for _, env := range qosEnvironments() {
+				err = utils.PublishTemplate("test/e2e/testdata/templates/remove-environment.json.tmpl", struct{ Environment string }{env})
 				ExpectWithOffset(1, err).NotTo(HaveOccurred())
 			}
 			By("validating that the namespaces are deleted")
-			for _, env := range []string{"main", "dev1", "dev2", "dev3", "dev4", "dev5", "dev6", "dev7", "dev8"} {
+			for _, env := range qosEnvironments() {
 				verifyNamespaceRemoved := func() error {
 					cmd = exec.Command(utils.Kubectl(), "get",
 						"namespace", fmt.Sprintf("nginx-example-%s", env),
@@ -581,7 +578,7 @@ var _ = Describe("controller", Ordered, func() {
 			}
 
 			By("check harbor project repositories after deleting environment")
-			after, err = utils.QueryHarborRepositories(ip, "nginx-example")
+			after, err := utils.QueryHarborRepositories(ip, "nginx-example")
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
 			err = compareRepositories("null", after)
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())

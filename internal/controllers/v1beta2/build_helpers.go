@@ -815,9 +815,7 @@ func (r *LagoonBuildReconciler) processBuild(ctx context.Context, opLog logr.Log
 		opLog.Info(fmt.Sprintf("Creating build pod for: %s", lagoonBuild.Name))
 		if err := r.Create(ctx, newPod); err != nil {
 			opLog.Error(err, "Unable to create build pod")
-			// log the error and just exit, don't continue to try and do anything
-			// @TODO: should update the build to failed
-			return nil
+			return err
 		}
 		metrics.BuildRunningStatus.With(prometheus.Labels{
 			"build_namespace":  lagoonBuild.Namespace,

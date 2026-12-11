@@ -264,13 +264,15 @@ func GetIngressLB() (string, error) {
 func PublishMessage(file string) error {
 	cmd := exec.Command(
 		"curl",
-		"-s",
+		"--fail-with-body",
+		"--silent",
+		"--show-error",
 		"-u",
 		"guest:guest",
 		"-H",
-		"'Accept: application/json'",
+		"Accept: application/json",
 		"-H",
-		"'Content-Type:application/json'",
+		"Content-Type:application/json",
 		"-X",
 		"POST",
 		"-d",

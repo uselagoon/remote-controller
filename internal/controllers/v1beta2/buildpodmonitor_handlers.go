@@ -567,10 +567,10 @@ func (r *BuildMonitorReconciler) updateDeploymentWithLogs(
 						if cancellationDetails, ok := jobPod.GetAnnotations()["lagoon.sh/cancelReason"]; ok {
 							cancellationMessage = fmt.Sprintf("%v : %v", cancellationMessage, cancellationDetails)
 						}
-						allContainerLogs = append(allContainerLogs, []byte(fmt.Sprintf(`
+						allContainerLogs = append(allContainerLogs, fmt.Appendf(nil, `
 ========================================
 %v
-========================================`, cancellationMessage))...)
+========================================`, cancellationMessage)...)
 					}
 				} else {
 					// never ship a stub in place of real logs, core would overwrite

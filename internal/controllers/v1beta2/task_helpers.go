@@ -13,10 +13,31 @@ import (
 	"github.com/uselagoon/remote-controller/internal/helpers"
 	"github.com/uselagoon/remote-controller/internal/metrics"
 
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
+
+// validateActiveStandbyNamespaces ensures an active/standby task only links the task's own namespace with
+// another namespace of the same Lagoon project that is managed by this controller.
+func (r *LagoonTaskReconciler) validateActiveStandbyNamespaces(ctx context.Context, task *lagooncrd.LagoonTask, sourceNamespace, destinationNamespace string) error {
+	if sourceNamespace != task.Namespace {
+		return fmt.Errorf("active/standby source namespace %q must be the task namespace %q", sourceNamespace, task.Namespace)
+	}
+	src, dst := &corev1.Namespace{}, &corev1.Namespace{}
+	if err := r.Get(ctx, types.NamespacedName{Name: sourceNamespace}, src); err != nil {
+		return err
+	}
+	if err := r.Get(ctx, types.NamespacedName{Name: destinationNamespace}, dst); err != nil {
+		return err
+	}
+	project := src.Labels["lagoon.sh/project"]
+	if project == "" || dst.Labels["lagoon.sh/project"] != project || dst.Labels["lagoon.sh/controller"] != r.ControllerNamespace {
+		return fmt.Errorf("active/standby destination namespace %q is not a namespace of project %q managed by this controller", destinationNamespace, project)
+	}
+	return nil
+}
 
 // createActiveStandbyRole will create the rolebinding for allowing lagoon-deployer to talk between namespaces for active/standby functionality
 func (r *LagoonTaskReconciler) createActiveStandbyRole(ctx context.Context, sourceNamespace, destinationNamespace string) error {
@@ -65,10 +86,10 @@ func (r *LagoonTaskReconciler) updateQueuedTask(
 	}
 	// if we get this handler, then it is likely that the task was in a pending or running state with no actual running pod
 	// so just set the logs to be cancellation message
-	allContainerLogs := []byte(fmt.Sprintf(`========================================
+	allContainerLogs := fmt.Appendf(nil, `========================================
 %s
 ========================================
-`, fmt.Sprintf("This task is currently queued in position %v/%v", queuePosition, queueLength)))
+`, fmt.Sprintf("This task is currently queued in position %v/%v", queuePosition, queueLength))
 	// send any messages to lagoon message queues
 	opLog.Info(fmt.Sprintf("task %v", len(allContainerLogs)))
 	// update the deployment with the status, lagoon v2.12.0 supports queued status, otherwise use pending

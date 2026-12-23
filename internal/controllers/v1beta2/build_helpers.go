@@ -850,11 +850,11 @@ func (r *LagoonBuildReconciler) updateQueuedBuild(
 	}
 	// if we get this handler, then it is likely that the build was in a pending or running state with no actual running pod
 	// so just set the logs to be cancellation message
-	allContainerLogs := []byte(fmt.Sprintf(`
+	allContainerLogs := fmt.Appendf(nil, `
 ========================================
 %s
 ========================================
-`, fmt.Sprintf("This build is currently queued in position %v/%v", queuePosition, queueLength)))
+`, fmt.Sprintf("This build is currently queued in position %v/%v", queuePosition, queueLength))
 	// send any messages to lagoon message queues
 	r.Messaging.BuildStatusLogsToLagoonLogs(ctx, r.EnableMQ, opLog, &lagoonBuild, lagooncrd.BuildStatusQueued, r.LagoonTargetName, fmt.Sprintf("queued %v/%v", queuePosition, queueLength))
 	r.Messaging.UpdateDeploymentAndEnvironmentTask(ctx, r.EnableMQ, opLog, &lagoonBuild, true, lagooncrd.BuildStatusQueued, r.LagoonTargetName, fmt.Sprintf("queued %v/%v", queuePosition, queueLength))

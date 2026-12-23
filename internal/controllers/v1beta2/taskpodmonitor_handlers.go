@@ -111,10 +111,10 @@ func (r *TaskMonitorReconciler) handleTaskMonitor(ctx context.Context, opLog log
 			if isActiveStandby {
 				// remove roles on failure or completion of the pod
 				if destinationNamespace, ok := lagoonTask.Labels["lagoon.sh/activeStandbyDestinationNamespace"]; ok {
-					_ = r.deleteActiveStandbyRole(ctx, opLog, destinationNamespace)
+					_ = r.deleteActiveStandbyRole(ctx, opLog, destinationNamespace, jobPod.Namespace)
 				}
 				if sourceNamespace, ok := lagoonTask.Labels["lagoon.sh/activeStandbySourceNamespace"]; ok {
-					_ = r.deleteActiveStandbyRole(ctx, opLog, sourceNamespace)
+					_ = r.deleteActiveStandbyRole(ctx, opLog, sourceNamespace, jobPod.Namespace)
 				}
 			}
 		}
@@ -351,16 +351,16 @@ func (r *TaskMonitorReconciler) updateTaskWithLogs(
 						if cancellationDetails, ok := jobPod.GetAnnotations()["lagoon.sh/cancelReason"]; ok {
 							cancellationMessage = fmt.Sprintf("%v : %v", cancellationMessage, cancellationDetails)
 						}
-						allContainerLogs = append(allContainerLogs, []byte(fmt.Sprintf(`
+						allContainerLogs = append(allContainerLogs, fmt.Appendf(nil, `
 ========================================
 %v
-========================================`, cancellationMessage))...)
+========================================`, cancellationMessage)...)
 					}
 				} else {
-					allContainerLogs = []byte(fmt.Sprintf(`
+					allContainerLogs = fmt.Appendf(nil, `
 ========================================
 Task %s
-========================================`, taskCondition))
+========================================`, taskCondition)
 				}
 			}
 		} else {
@@ -421,19 +421,28 @@ Task %s
 	return nil
 }
 
-// deleteActiveStandbyRole
-func (r *TaskMonitorReconciler) deleteActiveStandbyRole(ctx context.Context, opLog logr.Logger, namespace string) error {
+// deleteActiveStandbyRole removes the active/standby role binding in namespace. outside the task's own namespace
+// it only removes a binding that grants the task namespace's lagoon-deployer, i.e. the one this task's
+// createActiveStandbyRole created
+func (r *TaskMonitorReconciler) deleteActiveStandbyRole(ctx context.Context, opLog logr.Logger, namespace, taskNamespace string) error {
 	activeStandbyRoleBinding := &rbacv1.RoleBinding{}
 	err := r.Get(ctx, types.NamespacedName{
 		Namespace: namespace,
 		Name:      "lagoon-deployer-activestandby",
 	}, activeStandbyRoleBinding)
-	if err != nil {
+	ownedByTask := len(activeStandbyRoleBinding.Subjects) == 1 &&
+		activeStandbyRoleBinding.Subjects[0].Kind == "ServiceAccount" &&
+		activeStandbyRoleBinding.Subjects[0].Name == "lagoon-deployer" &&
+		activeStandbyRoleBinding.Subjects[0].Namespace == taskNamespace
+	switch {
+	case err != nil:
 		err = helpers.IgnoreNotFound(err)
 		if err != nil {
 			return fmt.Errorf("unable to get lagoon-deployer-activestandby role binding")
 		}
-	} else {
+	case namespace != taskNamespace && !ownedByTask:
+		opLog.Info(fmt.Sprintf("not removing lagoon-deployer-activestandby role binding in %s: not created for %s", namespace, taskNamespace))
+	default:
 		opLog.Info("removing lagoon-deployer-activestandby role binding")
 		err = r.Delete(ctx, activeStandbyRoleBinding)
 		if err != nil {

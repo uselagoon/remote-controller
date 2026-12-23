@@ -886,11 +886,11 @@ func CleanUpUndeployableBuild(
 	if cancelled {
 		// if we get this handler, then it is likely that the build was in a pending or running state with no actual running pod
 		// so just set the logs to be cancellation message
-		allContainerLogs = []byte(fmt.Sprintf(`
+		allContainerLogs = fmt.Appendf(nil, `
 ========================================
 Build cancelled
 ========================================
-%s`, message))
+%s`, message)
 		buildCondition := BuildStatusCancelled
 		lagoonBuild.Labels["lagoon.sh/buildStatus"] = buildCondition.String()
 		mergePatch, _ := json.Marshal(map[string]interface{}{

@@ -431,6 +431,10 @@ func (r *LagoonTaskReconciler) createAdvancedTask(ctx context.Context, lagoonTas
 			if value, ok := lagoonTask.Labels["lagoon.sh/activeStandbyDestinationNamespace"]; ok {
 				destinationNamespace = value
 			}
+			// only bind namespaces of the task's own project that this controller manages
+			if err := r.validateActiveStandbyNamespaces(ctx, lagoonTask, sourceNamespace, destinationNamespace); err != nil {
+				return err
+			}
 			// create the role + binding to allow the service account to interact with both namespaces
 			err := r.createActiveStandbyRole(ctx, sourceNamespace, destinationNamespace)
 			if err != nil {
